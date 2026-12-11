@@ -135,6 +135,13 @@ photo alone is ~2.5 s). And every first image went out at **Low** priority — s
   Save-Data, or Chromium's own effective type of 3G or worse; where there is no such API (Safari,
   Firefox — most guests are on an iPhone) the median time of the first grid-sized images (the
   thumbnails, never a lightbox photo) from the photo hosts over 1.5 s.
+  - What that median reads, on a local build of Alice a Martin (`pnpm mirror:gallery`), 4G / Slow 4G /
+    3G: Firefox 1.0 / 2.8 / 10 s, Playwright's WebKit on an iPhone 0.45 / 0.95 / 6.4 s. So an iPhone
+    on Slow 4G is not slow here, and no threshold can fix that without taking a desktop Firefox on 4G
+    for slow; both are left alone at 1.5 s. Fetching the screen row by row changed Firefox's reading
+    by under 15 %, because the first six images are about the first row. WebKit in Playwright reports
+    `duration` 0 for a `loading="lazy"` image, so before tiles on screen went eager its median was 0
+    on every link. A real iPhone was not checked.
   - `sizes` is `1080 / devicePixelRatio` px: exactly 1080 device pixels, which every selection rule
     lands on 1080 for — a width already in the variant list, so no new billed transformation. It
     saves where the screen alone asks for more (a 3× iPhone: 1920; a retina desktop: 2560); a 2.6×
@@ -147,29 +154,122 @@ photo alone is ~2.5 s). And every first image went out at **Low** priority — s
     always heads forward, whatever the last session's direction was.
 
 - **The grid's screen first.** The tiles in the rows on screen (the virtualizer's own range, without
-  its overscan) fetch their images at once and hold a gate shut until they have drawn
-  (`src/lib/screen-gate.ts`); the tiles in the overscan rows fetch theirs only once nothing on
-  screen is still loading. A screen of a phone is 6–8 tiles, of a desktop 15–20; the overscan
-  doubled that, and on a slow link every image arrived late together instead of the screen first —
-  native `loading="lazy"` fetches anything within 1250–2500 px of the viewport, the overscan
-  included, at once. A tile that has drawn keeps its image; one off screen that has not lets its
-  download go when the gate shuts for the next row coming on screen (keeping those running was
-  measured: scrolling a screen in Firefox on Slow 4G took 7.4 s instead of 2.4 s); a new `src` (a
-  fresh grant, a replaced photo) waits its turn like any other. A tile whose image fails for good — its
-  fallback too, or at once when there is no browser-made thumbnail and the fallback is the same
-  image — counts as drawn, and none holds the rest back for longer than 15 s (`SCREEN_WAIT_MS`, a
-  stalled request).
+  its overscan) hold a gate shut until they have drawn (`src/lib/screen-gate.ts`); the tiles in the
+  overscan rows fetch theirs only once nothing on screen is still loading. A screen of a phone is
+  6–8 tiles, of a desktop 15–20; the overscan doubled that, and on a slow link every image arrived
+  late together instead of the screen first — native `loading="lazy"` fetches anything within
+  1250–2500 px of the viewport, the overscan included, at once. A tile that has drawn keeps its
+  image; one off screen that has not lets its download go when the gate shuts for the next row
+  coming on screen (keeping those running was measured: scrolling a screen in Firefox on Slow 4G
+  took 7.4 s instead of 2.4 s). A new `src` (a fresh grant, a replaced photo) waits its turn off
+  screen; on screen it goes at once, in place of the image it replaces. A tile whose image fails for
+  good — its fallback too, or at once when there is no browser-made thumbnail and the fallback is the
+  same image — counts as drawn, and none holds the rest back for longer than 15 s from asking for its
+  image (`SCREEN_WAIT_MS`, a stalled request).
   Measured on a local build of Alice a Martin (`pnpm mirror:gallery`), Slow 4G, median of three:
   the first screen complete on Chrome at Windows' 125 % 14.3 → 8.1 s, a 1366×768 laptop 10.2 →
   7.8 s, Firefox 13.1 → 9.1 s, a Pixel 7 (CPU 4×) 7.3 → 6.0 s; images off screen requested before
   the screen's last one arrived 8–22 → 0–2. WebKit (iPhone, Safari) unchanged at 5.7 s and 9.2 s:
   it already held lazy images back. On 3G the screen alone fills the link (~21 s either way); the
   first tile unchanged everywhere (~3 s on Slow 4G).
+- **The screen from the top, a row at a time.** Pavel, 2026-11-06: can the photos load from the top
+  down? A row on screen fetches once every row above it on screen has drawn. Priority cannot do
+  this: Chrome raises every lazy image in the viewport to High, so all but the first row's eager
+  ones go out at one `u=1, i` and the CDN (HTTP/2, no HTTP/3 offered) picks their order. On a
+  packet-level link it sends them nearly one after another, in no order of ours: the screen filled in
+  at random. **DevTools shows something else:** its throttling splits the bandwidth among requests,
+  so there every tile fills at once, which no guest sees. Rules:
+  - the turn moves down once nothing up to it is left. A row coming on screen above it (scrolling up
+    a little) is within it and goes at once, and a download on its way stays while its tile is on
+    screen: an overscan row scrolled into view keeps what has arrived. A jump that leaves nothing of
+    the old screen empties the gate, so the new screen starts again from its own top;
+  - a row back within a second (`QUICK_ROW_MS`) lets the rest of the screen go with it: nobody sees
+    an order that takes under a second, and on a fast link each row would only add a round trip with
+    the link idle. It also fires when a row scrolls off screen unfinished, so a fast scroll fetches
+    the screen in parallel, as it did before;
+  - nothing drawn for 5 s (`STALLED_MS`): the next row goes beside it, and on down every 5 s. A real
+    stall leaves rows blank and a false one only risks the order, so it is short: 3G does go up to 8 s
+    between two draws on a desktop's first row, and the order still held (0 wrong-way pairs in eight
+    runs on the final code). Any tile joining, leaving or drawing restarts the clock, and the 15 s
+    bounds that: a tile stops holding anything back 15 s after asking for its image
+    (`SCREEN_WAIT_MS`) and keeps its request. Behind a photo's link the gate opens only when that
+    lightbox closes, so the clock has not walked down a screen nothing was asked for on;
+  - a row wholly under the chapter bar is not on screen: a `#chapter` link lands with the row above
+    the chapter behind the bar, and it must not go first;
+  - tiles on screen are `loading="eager"`. The turn has already decided that they go, and a lazy image
+    in a hidden tab would never draw and hold the rows below it for 5 s each;
+  - the overscan is not ordered: nobody sees its order, and ordering it would only delay it;
+  - a row, not a tile. One tile at a time, on the live link at 3G with the requests held back in the
+    browser, took 31.7 → 38.7 s on a desktop's screen, a round trip per tile.
+  - ponytail: a highlight's jump and the arrow keys centre a tile, which then waits for the rows above
+    it on that screen like any other. Giving the target its own turn is a second path through the
+    gate; add it if a jump on a slow link is seen waiting.
+
+  Measured with main against this, local builds of Alice a Martin, A-B-B-A, two runs per build (3G /
+  Slow 4G). Of the pairs of tiles in different rows, those drawn the wrong way round: 2–50 % / 11–59
+  % → 0. The first row: a phone 20.4–21.2 → 15.0–15.7 s / 5.3 → 4.0–4.5 s, Firefox 24.0 → 21.1 s / 6.8
+  → 5.4 s, Chrome 22.3 → 22.1 s / 5.8 → 5.7 s. The whole screen: +0.6–1.1 s of 21–37 s / +0.4–0.6 s
+  of 5–9 s, a round trip per row with the link idle. The average tile within ±6 %. Scrolling a screen
+  on Slow 4G: Chrome 6.2 → 6.3 s, Firefox 4.5 → 4.6 s, iPhone 2.3 → 2.3 s, a Moto G4 2.3 → 2.4 s. A
+  photo's link unchanged. The first tile to draw comes later (phone: 3G ~10 → ~13 s, Slow 4G ~0.5 s):
+  it used to be whichever file was smallest, and here the first row held the two largest of the
+  screen (134 and 198 kB), which used to arrive last.
+
+  On a fast link (main, branch, main): Wi-Fi unchanged within noise (0.25–0.65 s). 4G, the whole
+  screen: Chrome 3.52 → 3.84 s, a Pixel 7 2.87 → 3.22 s, iPhone 2.46 → 2.84 s, Firefox 3.08 → 3.59 s;
+  wrong-way pairs 0, Firefox 2–4 %. That cost stayed: 4G's first row takes over a second, as long as
+  a phone's first row on Slow 4G, so the quick-row rule cannot tell them apart. At 400 ms the rule
+  never fired on 4G and cost up to 0.75 s.
 
 **Not changed: the grid's `overscan` (4 rows).** Lowering it to 2 was tried; small galleries then
 stop being fully mounted on a phone, which five e2e specs (and the promo/selection flows they
 cover) rely on. Revisit only with a measurement that shows the extra rows costing on-screen time
 now that the on-screen images are fetched first.
+
+- **The photo blurred before it arrives.** Every frame that is the photo's own shape — a grid
+  tile, a highlight, the frame the server draws for a photo's link, and the lightbox until it has
+  drawn anything at all — shows the photo blurred over its average colour instead of the colour
+  alone (`src/lib/thumbhash.ts`). The blur is a ThumbHash: ~21 bytes, 28 characters of base64 in
+  `Photo.thumbhash`, computed in the uploading browser next to the dimensions (one decode of the
+  file) and validated on confirm; the browser renders it to a ~32 px PNG in well under a
+  millisecond (measured 0.17 ms on a Mac), cached per hash. It adds ~2 kB to a 60-photo page — ~40
+  ms on a 3G-speed link, against ~1.2 s for one real thumbnail — and nothing arrives sooner; it
+  fills the 13–15 s (3G) or 3.5–4 s (Slow 4G) a phone otherwise showed flat tiles, and every fast
+  scroll. Rules:
+  - stretched to the frame, never letterboxed by its own shape: the hash keeps the aspect ratio
+    only approximately, and the frame already has the exact one. So not on the featured film's
+    card, which letterboxes a portrait clip in a box capped at 70 % of the screen; it keeps the
+    colour;
+  - what the server draws into the HTML — the highlights, a photo link's frame — gets the blur as a
+    data URL made on the server (`src/lib/thumbhash-server.ts`), deflated: ~860 characters, ~0.7
+    kB gzipped, where the browser's own uncompressed one is ~4.2 kB (~2.1 kB gzipped) and six
+    highlights would have added ~13 kB to the HTML read first. Each goes out twice, in the tile's
+    `style` and in the client component's RSC props, as anything a component renders does: measured
+    on six, the second copies are 6.1 kB raw, 3.2 kB gzipped (further apart than gzip's 32 kB window)
+    and 37 bytes with the Brotli Vercel serves. The grid is drawn in the browser and decodes the
+    28-character hash there;
+  - several pages in one response — a photo's link (up to 10 pages in the HTML) or a jump's
+    `throughKey` — carry it on the last two pages only (`blurOnLastTwoPages`): the last is where the
+    viewer lands, and the rows above a target at the top of that page come from the one before. On
+    600 photos all of them would be ~20 kB read before the one photo being waited for. Scrolled back
+    to, the others show the colour until a refetch, as nothing pulls them again. A link whose photo
+    turns out not to be in those pages keeps the blur on every page: the viewer stays on the first;
+  - the lightbox shows it only before its first pixels (an SVG letterboxing it at the photo's exact
+    shape). A step still holds the previous photo until the next one's thumbnail can be drawn —
+    blurring on every step is a change of that rule, to be measured before it is made;
+  - the colour under it is now the hash's own average. The 1×1 resize it came from before sampled
+    near the middle of the photo in Chromium (a castle came out green from the ivy by its door; on
+    Alice a Martin 46 of 60 colours were closer to the centre than to the average). The upload now
+    halves the decoded bitmap step by step to ≤100 px with bilinear sampling, each step an exact 2×2
+    average — checked in Chromium, WebKit and Firefox on a 4033 × 3025 checker of single pixels,
+    which came out grey in all three;
+  - photos from before: `pnpm backfill:thumbhash` (`--dry-run` only counts, and downloads nothing)
+    fills the hash and the corrected colour from the thumbnail in the bucket (512 px on a guest's
+    photo, 1024 px on the photographer's; no transformation billed), or from the grid's smallest
+    variant for a photo without one or whose thumbnail object is gone. It writes to the database
+    `DIRECT_URL` names — Pavel runs it — only if the row still holds the key it read, and exits 1 if
+    any photo failed, each with its reason. A replaced photo (docs/REPLACE-PHOTOS.md) or a new video
+    poster gets a new hash or none, never the old picture's.
 
 ## Link compatibility — the contract
 
@@ -205,5 +305,5 @@ redirect carries the query now.
 ## Later, only if measurements call for it
 
 A 768 px phone thumbnail (−40 % per tile; 512 px
-would blur portraits on a 3× iPhone), ThumbHash placeholders, leaner page payloads (`faces`/`focus`
-are ~38 % of each item and only the projection uses them).
+would blur portraits on a 3× iPhone) — its backfill can share a run with `backfill:thumbhash`;
+leaner page payloads (`faces`/`focus` are ~38 % of each item and only the projection uses them).

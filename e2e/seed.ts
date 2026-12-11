@@ -14,6 +14,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { prisma } from "../src/lib/db";
+import { presignPut, presignedPutHeaders } from "../src/lib/r2";
 import { generateShareToken, hashPassword, hashShareToken } from "../src/lib/share-token";
 import { gallerySlug } from "../src/lib/gallery-slug";
 import { encryptToken } from "../src/lib/token-cipher";
@@ -56,6 +57,9 @@ async function main() {
         width: Math.round(aspects[i]! * height),
         height,
         placeholder: "#a37c5c",
+        // Every other photo has its blur (src/lib/thumbhash.ts), the rest
+        // only the colour, as photos from before the column have.
+        thumbhash: i % 2 === 0 ? "V9YC1aL3CPeHeHiIh3h3eH+H+HiI" : null,
         status: "CONFIRMED",
         sizeBytes: 1_000_000,
         // Confirm always sets a capture time in production; a minute apart in
@@ -278,6 +282,24 @@ async function main() {
     chromium: await makeSelectGallery(user.id),
     "mobile-safari": await makeSelectGallery(user.id),
   };
+  const uploadGalleryIds = Object.fromEntries(
+    await Promise.all(
+      ["chromium", "mobile-safari"].map(async (project) => {
+        const gallery = await prisma.gallery.create({
+          data: {
+            ownerId: user.id,
+            title: `E2E Nahrávání ${project}`,
+            storagePrefix: `galleries/e2e-upload-${project}-${Date.now()}`,
+          },
+        });
+        return [project, gallery.id];
+      }),
+    ),
+  );
+  const webCopyGalleryIds = {
+    chromium: await makeWebCopyGalleries(user.id, "chromium"),
+    "mobile-safari": await makeWebCopyGalleries(user.id, "mobile-safari"),
+  };
 
   // docs/VIDEO.md: the spec uploads a real MP4 through the admin, so each
   // browser project gets an empty gallery of its own to put it in.
@@ -304,9 +326,15 @@ async function main() {
   // docs/ADMIN-FILTERS.md: read-only, so one for both projects.
   const filterGalleryId = await makeFilterGallery(user.id);
   // docs/REPLACE-PHOTOS.md: a corrected export replaces a delivered photo — mutated, so per project.
-  const replaceGalleryIds = {
-    chromium: await makeReplaceGallery(user.id, "chromium"),
-    "mobile-safari": await makeReplaceGallery(user.id, "mobile-safari"),
+  const replaceGalleries = {
+    chromium: {
+      replaced: await makeReplaceGallery(user.id, "chromium"),
+      noBlur: await makeReplaceGallery(user.id, "chromium-no-blur"),
+    },
+    "mobile-safari": {
+      replaced: await makeReplaceGallery(user.id, "mobile-safari"),
+      noBlur: await makeReplaceGallery(user.id, "mobile-safari-no-blur"),
+    },
   };
 
   // A password-gated link: the gate is the first screen such a guest sees, and
@@ -340,10 +368,12 @@ async function main() {
       photoCheckGalleryId,
       faceTagGalleryId,
       faceSeriesGalleryId,
-      replaceGalleryIds,
+      replaceGalleries,
       filterGalleryId,
       correctionGalleries,
       selectGalleryIds,
+      webCopyGalleryIds,
+      uploadGalleryIds,
       galleryId: gallery.id,
       token,
       slug,
@@ -846,6 +876,8 @@ async function makeHighlightsGallery(ownerId: string) {
         width: 1200,
         height: 800,
         placeholder: "#6b8f71",
+        // The pinned photo's blur arrives in the HTML (src/lib/thumbhash-server.ts).
+        thumbhash: i === pinned ? "V9YC1aL3CPeHeHiIh3h3eH+H+HiI" : null,
         status: "CONFIRMED",
         sizeBytes: 900_000,
         takenAt: new Date(Date.UTC(2026, 7, 22, 10, minute)),
@@ -924,6 +956,57 @@ async function makeSelectGallery(ownerId: string) {
     });
   }
   return gallery.id;
+}
+
+/** Six photos with real files behind them, and a web gallery to copy them into. */
+async function makeWebCopyGalleries(ownerId: string, project: string) {
+  const jpeg = Buffer.from(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0a" +
+      "HBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAACAAIBAREA/8QAFAABAAAAAAAA" +
+      "AAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==",
+    "base64",
+  );
+  const stamp = Date.now();
+  const source = await prisma.gallery.create({
+    data: {
+      ownerId,
+      title: "E2E Svatba ke kopii",
+      storagePrefix: `galleries/e2e-copy-${project}-${stamp}`,
+    },
+  });
+  const target = await prisma.gallery.create({
+    data: {
+      ownerId,
+      title: `E2E Web cíl ${project}`,
+      storagePrefix: `galleries/e2e-copy-target-${project}-${stamp}`,
+      webSlug: `e2e-web-copy-${project}-${stamp}`,
+    },
+  });
+  for (let n = 1; n <= 6; n += 1) {
+    const objectKey = `${source.storagePrefix}/copy-${n}.jpg`;
+    const put = await fetch(await presignPut(objectKey, "image/jpeg"), {
+      method: "PUT",
+      headers: presignedPutHeaders("image/jpeg"),
+      body: jpeg,
+    });
+    if (!put.ok) throw new Error(`Cannot seed ${objectKey}: ${put.status}`);
+    await prisma.photo.create({
+      data: {
+        galleryId: source.id,
+        objectKey,
+        fileName: `kopie_${n}.jpg`,
+        mimeType: "image/jpeg",
+        width: 1200,
+        height: 800,
+        placeholder: "#9a7b62",
+        status: "CONFIRMED",
+        sizeBytes: jpeg.length,
+        crc32: `e2e${n}`,
+        takenAt: new Date(Date.UTC(2026, 8, 5, 10, n)),
+      },
+    });
+  }
+  return source.id;
 }
 
 /**
@@ -1266,6 +1349,8 @@ async function makeReplaceGallery(ownerId: string, project: string) {
       photoOrder: "FILE_NAME",
     },
   });
+  // The delivered photos' blur, which a replacement must not leave behind.
+  const oldThumbhash = "V9YC1aL3CPeHeHiIh3h3eH+H+HiI";
   const ids: string[] = [];
   for (const [i, name] of [
     "svatba_0001_PPR1001.jpg",
@@ -1280,6 +1365,7 @@ async function makeReplaceGallery(ownerId: string, project: string) {
         width: 1200,
         height: 800,
         placeholder: "#9a7b62",
+        thumbhash: oldThumbhash,
         status: "CONFIRMED",
         sizeBytes: 900_000,
         crc32: "00000000",
@@ -1293,7 +1379,16 @@ async function makeReplaceGallery(ownerId: string, project: string) {
     data: { galleryId: gallery.id, anonKey: `e2e-replace-${project}` },
   });
   await prisma.favorite.create({ data: { photoId: ids[1]!, viewerId: viewer.id } });
-  return gallery.id;
+  // The spec reads each row's blur from what a guest's grid reads.
+  const token = generateShareToken();
+  await prisma.shareLink.create({
+    data: {
+      galleryId: gallery.id,
+      tokenHash: hashShareToken(token),
+      slug: gallerySlug(gallery.title, null),
+    },
+  });
+  return { id: gallery.id, token, oldThumbhash };
 }
 
 async function makePhotoCheckGallery(ownerId: string) {

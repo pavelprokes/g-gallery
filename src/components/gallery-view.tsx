@@ -54,7 +54,8 @@ import imageLoader from "@/lib/image-loader";
 import { DEVICE_SIZES, QUALITY, fullWidthSrcSet } from "@/lib/image-sizes";
 import { connectionSignals, isSlowConnection, slowLightboxSizes } from "@/lib/slow-connection";
 import { placeholderStyle } from "@/lib/placeholder";
-import { createScreenGate, type ScreenGate } from "@/lib/screen-gate";
+import { blurStyle, blurStyleOf, thumbhashDataUrl } from "@/lib/thumbhash";
+import { createScreenGate, rowMayFetch, type ScreenGate } from "@/lib/screen-gate";
 import { GRID_GAP, justifyRows, type JustifiedRow } from "@/lib/justified-layout";
 import {
   buildGridEntries,
@@ -185,6 +186,9 @@ export interface GalleryPhoto {
   width: number | null;
   height: number | null;
   placeholder: string | null;
+  /** The blurred photo drawn before it arrives (src/lib/thumbhash.ts); null on
+   * the pages a deep link passes over. */
+  thumbhash: string | null;
   favoriteCount: number;
   /** A guest photo's volunteered credit; null for the photographer's own. */
   uploaderName: string | null;
@@ -332,10 +336,11 @@ const LIGHTBOX_WARM_MS = 250;
 /** Appends the signed access grant (docs/PLAN.md §4.1) to an object key, if
  * one was minted — the loader parses it back off (src/lib/image-loader.ts).
  * Without a grant this is the object key untouched, today's behaviour. */
-/** The longest a tile on screen holds the rows around it back while its own
- * image neither loads nor fails (a stalled request): after this, they load
- * anyway. ponytail: one fixed bound; a 3G screen can take longer to fill,
- * and then shares the link again for its last seconds. */
+/** The longest a tile on screen holds back the rows below and around it, from
+ * the moment its own image was asked for, while that image neither loads nor
+ * fails (a stalled request): after this, they load anyway. ponytail: one fixed
+ * bound; a row on a link slower than 3G can take longer to arrive, and then
+ * shares the link with the next row for its last seconds. */
 const SCREEN_WAIT_MS = 15_000;
 
 /** Movement under this is still a tap, not a drag — fingers are never still. */
@@ -698,8 +703,8 @@ function widthFreeUrl(src: string): string | null {
 
 /**
  * A photo's link, drawn by the server before the page can open its lightbox
- * (docs/GALLERY-LOADING.md): the lightbox's black frame with the photo's
- * colour where it will be, and the very images the lightbox is about to ask
+ * (docs/GALLERY-LOADING.md): the lightbox's black frame with the photo
+ * blurred over its colour where it will be, and the very images the lightbox is about to ask
  * for — the full size at the lightbox's own `sizes` and, when it is served
  * untransformed, the grid thumbnail — so both are already downloading, at high
  * priority, while the page's script is. Nothing here can be used; the real
@@ -728,7 +733,7 @@ function LinkedPhotoPlaceholder({
           style={{
             width: `min(100%, calc(100dvh * ${aspect}))`,
             aspectRatio: aspect,
-            backgroundColor: placeholderStyle(photo.placeholder),
+            ...blurStyleOf(photo.blurDataUrl, placeholderStyle(photo.placeholder)),
           }}
         />
       </div>
@@ -895,6 +900,14 @@ function LightboxPhoto({
   const [previewShown, setPreviewShown] = useState<string | null>(null);
   const previewOnTop = previewShown === photo.id;
 
+  // Until this frame has drawn anything at all — opened from a link, or on a
+  // tile whose thumbnail never arrived — the photo blurred stands where it
+  // will be, instead of black (src/lib/thumbhash.ts). Only then: from the
+  // first pixels on, the frame holds the previous photo as before, and a
+  // step never shows a blur.
+  const [painted, setPainted] = useState(false);
+  const blur = painted ? null : thumbhashDataUrl(photo.thumbhash);
+
   return (
     <div
       // `touch-none` hands every gesture in here to the handlers above: the
@@ -907,6 +920,23 @@ function LightboxPhoto({
       {...handlers}
     >
       <div ref={frameRef} className="absolute inset-0">
+        {blur && (
+          // An SVG rather than a background: it letterboxes at the photo's
+          // exact shape, where the hash keeps only an approximate one.
+          <svg
+            aria-hidden
+            viewBox={`0 0 ${photo.width ?? 3} ${photo.height ?? 2}`}
+            preserveAspectRatio="xMidYMid meet"
+            className={`absolute inset-0 h-full w-full ${selected ? "scale-[0.93]" : ""}`}
+          >
+            <image
+              href={blur}
+              width={photo.width ?? 3}
+              height={photo.height ?? 2}
+              preserveAspectRatio="none"
+            />
+          </svg>
+        )}
         {/* The thumbnail the viewer just tapped, at the exact size the grid
             rendered it — already in the browser's cache, so it paints
             immediately and the full-size photo resolves on top of it. It only
@@ -928,6 +958,7 @@ function LightboxPhoto({
             // reports after decoding, by which time a fast click may have
             // moved the element on to the next one.
             onLoad={(event) => {
+              setPainted(true);
               if (drew(event.currentTarget, preview.src)) setPreviewShown(photo.id);
             }}
             className={`object-contain ${selected ? "scale-[0.93]" : ""} ${
@@ -946,6 +977,7 @@ function LightboxPhoto({
           // photo is current by the time next/image has decoded them, and not
           // the thumbnail standing in while the viewer hurries.
           onLoad={(event) => {
+            setPainted(true);
             if (drew(event.currentTarget, shown.src)) onLoad(shown.id);
           }}
           onError={(event) => {
@@ -2271,18 +2303,24 @@ function GalleryViewInner({
 
   const virtualRows = rowVirtualizer.getVirtualItems();
   // The rows on screen, without the overscan around them (computed by the
-  // call above): their images go first, the overscan's once they have drawn.
+  // call above): their images go first, from the top, the overscan's once they
+  // have drawn.
   const onScreenRows = rowVirtualizer.range;
   const [screenGate] = useState(createScreenGate);
-  const screenClear = useSyncExternalStore(screenGate.subscribe, screenGate.isClear, () => false);
+  // A row behind the chapter bar is not on screen: a chapter's link lands with
+  // the chapter before's last row there, and it must not go ahead of the chapter.
+  const coveredTo =
+    (rowVirtualizer.scrollOffset ?? 0) +
+    (showChapters && !selectionActive ? CHAPTER_BAR_HEIGHT : 0);
   // Opened after the first rows' effects have registered the tiles on screen
   // (children's effects run first), so no first render lets every tile through.
   // A row of photos, not the "loading more" placeholder the virtualizer also
-  // renders before the grid has its width.
+  // renders before the grid has its width. Not behind a photo's link: its clock
+  // would walk the turn down the screen with nothing asked for.
   const gridLaidOut = virtualRows.some((virtualRow) => rows[virtualRow.index] !== undefined);
   useEffect(() => {
-    if (gridLaidOut) screenGate.open();
-  }, [gridLaidOut, screenGate]);
+    if (gridLaidOut && !imagesHeld) screenGate.open();
+  }, [gridLaidOut, imagesHeld, screenGate]);
 
   /**
    * The chapter being read: the last header at or above the row under the
@@ -3723,7 +3761,8 @@ function GalleryViewInner({
           const rowOnScreen =
             onScreenRows !== null &&
             virtualRow.index >= onScreenRows.startIndex &&
-            virtualRow.index <= onScreenRows.endIndex;
+            virtualRow.index <= onScreenRows.endIndex &&
+            virtualRow.end > coveredTo;
           return (
             <li
               key={first ? gridEntryKey(first, photoIdOf) : virtualRow.index}
@@ -3779,11 +3818,9 @@ function GalleryViewInner({
                     index={index}
                     priority={virtualRow.index === firstPhotoRow}
                     imageHeld={imagesHeld || landingHeld}
+                    row={virtualRow.index}
                     onScreen={rowOnScreen}
                     screenGate={screenGate}
-                    // Constant on screen, so the gate flipping re-renders only
-                    // the tiles off it.
-                    screenClear={rowOnScreen || screenClear}
                     tabbable={index === rovingIndex}
                     selectionActive={selectionActive}
                     selected={selection.ids.has(photo.id)}
@@ -4289,14 +4326,15 @@ interface PhotoTileProps {
   height: number;
   index: number;
   priority: boolean;
-  /** A photo's link is loading or open: the tile shows its colour only. */
+  /** A photo's link is loading or open: the tile holds its image back, showing
+   * only the blur over its colour. */
   imageHeld?: boolean;
+  /** The tile's row in the grid: on screen, the rows go from the top. */
+  row: number;
   /** In a row on screen, not in the overscan around it. */
-  onScreen?: boolean;
-  /** Where a tile on screen waits until its image has drawn (src/lib/screen-gate.ts). */
-  screenGate?: ScreenGate;
-  /** Nothing on screen still loading: a tile off screen may fetch its image. */
-  screenClear?: boolean;
+  onScreen: boolean;
+  /** Says when this tile may fetch, and on screen waits until it has drawn (src/lib/screen-gate.ts). */
+  screenGate: ScreenGate;
   tabbable: boolean;
   selectionActive: boolean;
   selected: boolean;
@@ -4341,9 +4379,9 @@ export const PhotoTile = memo(function PhotoTile({
   index,
   priority,
   imageHeld = false,
-  onScreen = true,
+  row,
+  onScreen,
   screenGate,
-  screenClear = true,
   tabbable,
   selectionActive,
   selected,
@@ -4382,27 +4420,41 @@ export const PhotoTile = memo(function PhotoTile({
   // original is right there and every other surface can render it.
   const [thumbnailFailed, setThumbnailFailed] = useState(false);
 
-  // The screen first (docs/GALLERY-LOADING.md): on screen, the tile holds the
-  // gate shut until its image has drawn — or failed for good, or for at most
-  // SCREEN_WAIT_MS: a tile that never draws must not hold the rest back. Off
-  // screen, it fetches its image only once the gate is clear. A tile that has
-  // drawn keeps its image; one off screen that has not lets its download go
-  // when the gate shuts for the next row coming on screen — measured, keeping
-  // those running made scrolling a screen in Firefox on Slow 4G 7.4 s instead
-  // of 2.4 s. Drawn is for this `src`: a new one (a fresh grant, a replaced
-  // photo) waits its turn like any other.
+  // The screen first, from the top (docs/GALLERY-LOADING.md): on screen, the tile
+  // holds the rows below and off screen back until its image has drawn — or
+  // failed for good, or for at most SCREEN_WAIT_MS from asking for it: a tile
+  // that never draws must not hold the rest back. It fetches its image when the
+  // gate says so. A tile that has drawn keeps its image; so does one on screen
+  // that is on its way (an overscan row scrolled into view, a row above coming
+  // on screen, a new `src` replacing a photo on show): those bytes have arrived.
+  // One off screen that has not drawn lets its download go when the gate shuts
+  // for the next row coming on screen — measured, keeping those running made
+  // scrolling a screen in Firefox on Slow 4G 7.4 s instead of 2.4 s. Drawn is for
+  // this `src`: off screen, a new one (a fresh grant, a replaced photo) waits its
+  // turn like any other.
+  const mayFetch = useSyncExternalStore(
+    screenGate.subscribe,
+    () => rowMayFetch(screenGate.turn(), row, onScreen),
+    () => false,
+  );
   const [settledSrc, setSettledSrc] = useState<string | null>(null);
   const settled = settledSrc === src;
-  const showImage = !imageHeld && (settled || onScreen || screenClear);
+  const [fetching, setFetching] = useState(false);
+  const showImage = !imageHeld && (settled || mayFetch || (onScreen && fetching));
+  if (showImage !== fetching) setFetching(showImage);
   useEffect(() => {
-    if (!onScreen || settled || !screenGate) return;
-    screenGate.wait(photo.id);
-    const deadline = setTimeout(() => screenGate.done(photo.id), SCREEN_WAIT_MS);
-    return () => {
-      clearTimeout(deadline);
-      screenGate.done(photo.id);
-    };
-  }, [onScreen, settled, screenGate, photo.id]);
+    if (!onScreen || settled) return;
+    screenGate.wait(photo.id, row);
+    return () => screenGate.done(photo.id);
+  }, [onScreen, settled, screenGate, photo.id, row]);
+  // Apart from the wait above: asked for only when its turn comes, and leaving
+  // the gate and joining it again would let the next row through. Giving up
+  // counts as settled, so the tile keeps trying without the gate holding for it.
+  useEffect(() => {
+    if (!onScreen || settled || !showImage) return;
+    const deadline = setTimeout(() => setSettledSrc(src), SCREEN_WAIT_MS);
+    return () => clearTimeout(deadline);
+  }, [onScreen, settled, showImage, src]);
 
   // Local to this tile, not shared — a touch gesture and the synthetic click
   // that follows it always target the same DOM node, so there is no reason
@@ -4510,9 +4562,10 @@ export const PhotoTile = memo(function PhotoTile({
         // Selected uses one fixed brand colour for every tile — matching the
         // checkbox's own `bg-brand-primary` — instead of each photo's own
         // placeholder colour showing through the frame the shrink leaves.
-        // Unselected keeps that placeholder as its background so the grid
-        // still fills in with the picture's own palette instead of grey
-        // holes while the photo is loading.
+        // Unselected keeps that placeholder as its background — the photo
+        // blurred, over its colour (src/lib/thumbhash.ts) — so the grid still
+        // fills in with the picture itself instead of grey holes while the
+        // photo is loading.
         //
         // `on-media` is the white focus ring: the default brown one is 1.9:1
         // against a photograph. The clip that used to live here moved to the
@@ -4522,7 +4575,9 @@ export const PhotoTile = memo(function PhotoTile({
         // `active:brightness-90`: the press itself shows, now that the
         // platform's tap highlight is off (globals.css).
         className={`on-media relative block h-full w-full active:brightness-90 ${selected ? "bg-brand-primary" : ""}`}
-        style={selected ? undefined : { backgroundColor: placeholderStyle(photo.placeholder) }}
+        style={
+          selected ? undefined : blurStyle(photo.thumbhash, placeholderStyle(photo.placeholder))
+        }
         aria-label={
           selectionActive
             ? t("selectPhoto", { fileName: photo.fileName })
@@ -4557,8 +4612,10 @@ export const PhotoTile = memo(function PhotoTile({
               // Not next/image's `priority`: since Next 16 that is only a
               // `<link rel=preload>`, which Chrome still fetches at Low, level
               // with every lazy tile. What gets the row on screen first is the
-              // fetch priority itself.
-              loading={priority ? "eager" : undefined}
+              // fetch priority itself. Eager on screen: the gate already said
+              // when, and a hidden tab never runs what starts a lazy image, so a
+              // guest switching apps would come back to the next row not asked for.
+              loading={priority || onScreen ? "eager" : undefined}
               fetchPriority={priority ? "high" : undefined}
               // A real justified layout — object-contain would letterbox a tile
               // sized to the photo's own aspect ratio, so `fill` + the exact
