@@ -138,20 +138,22 @@ like a password.
 
 Read (`readOnlyHint`):
 
-| Tool               | What                                                                                                                                              |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `overview`         | Galleries by status, weddings, photos/videos, storage, 14-day visits, open corrections, prints                                                    |
-| `galleries_list`   | Filter by status, wedding, title, trash; cover thumb, guest link, admin link                                                                      |
-| `gallery_get`      | Everything about one gallery: share links (URL, password, expiry, permissions, PIN), chapters, counts, archive                                    |
-| `gallery_stats`    | Visits and viewers (all time + per day), downloads, favourites, reactions, prints by viewer, guest uploads, corrections, promo clicks, top photos |
-| `weddings_list`    | Weddings with cover, guest URL                                                                                                                    |
-| `wedding_get`      | Cards in page order, and whether a guest actually sees each (`isCardVisible`)                                                                     |
-| `photos_list`      | Photos in the guests' order (`photoOrderBy`), filters (incl. `details`, as the admin's "Detaily"); ≤ 40 full rows or ≤ 60 `compact` ones a page   |
-| `photo_get`        | One photo or video in full: metadata, Lightroom marks, faces/people, sharp part (`focus`, `detail`), engagement, corrections, full-quality URLs   |
-| `photo_crop`       | 1–20 photos cut as asked (aspect + gravity/point, or an exact rect) and resized by Cloudflare, always under `max_bytes` (default 8 MB) (§Crops)   |
-| `activity_recent`  | What guests did lately (no view heartbeats)                                                                                                       |
-| `corrections_list` | The couple's corrections                                                                                                                          |
-| `print_order_get`  | Whole print list, and the 15-minute download links 40 a page                                                                                      |
+| Tool                   | What                                                                                                                                              |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `overview`             | Galleries by status, weddings, photos/videos, storage, 14-day visits, open corrections, prints                                                    |
+| `galleries_list`       | Filter by status, wedding, title, trash; cover thumb, guest link, admin link                                                                      |
+| `gallery_get`          | Everything about one gallery: share links (URL, password, expiry, permissions, PIN), chapters, counts, archive                                    |
+| `gallery_stats`        | Visits and viewers (all time + per day), downloads, favourites, reactions, prints by viewer, guest uploads, corrections, promo clicks, top photos |
+| `weddings_list`        | Weddings with cover, guest URL                                                                                                                    |
+| `wedding_get`          | Cards in page order, and whether a guest actually sees each (`isCardVisible`)                                                                     |
+| `photos_list`          | Photos in the guests' order (`photoOrderBy`), filters (incl. `details`, as the admin's "Detaily"); ≤ 40 full rows or ≤ 60 `compact` ones a page   |
+| `photo_get`            | One photo or video in full: metadata, Lightroom marks, faces/people, sharp part (`focus`, `detail`), engagement, corrections, full-quality URLs   |
+| `photo_crop`           | 1–20 photos cut as asked (aspect + gravity/point, or an exact rect) and resized by Cloudflare, always under `max_bytes` (default 8 MB) (§Crops)   |
+| `activity_recent`      | What guests did lately (no view heartbeats)                                                                                                       |
+| `corrections_list`     | The couple's corrections                                                                                                                          |
+| `print_order_get`      | Whole print list, and the 15-minute download links 40 a page                                                                                      |
+| `inquiry_assess`       | The inquiry gate: verdict, score by factor, travel fee, overnight, suggested price, questions for the client — no database (docs/INQUIRY-GATE.md) |
+| `inquiry_criteria_get` | What the gate judges by, its assumptions, and the model examples                                                                                  |
 
 Write — create or set, all through `src/lib/gallery-admin.ts`, the same code the admin's Server
 Actions call: `gallery_create` (draft, or published inside a wedding with its card link),

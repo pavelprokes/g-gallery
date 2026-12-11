@@ -126,6 +126,32 @@ test.describe("transport and discovery", () => {
   });
 });
 
+test.describe("inquiry gate", () => {
+  test("assesses an inquiry without touching the database", async ({ request }) => {
+    const assessment = await tool<{
+      verdict: string;
+      score: number;
+      travel: { zone: string; travelFeeCzk: number; overnight: { required: boolean } };
+    }>(request, "inquiry_assess", {
+      wedding_date: "2030-06-15",
+      distance_km: 132.3,
+      drive_minutes: 110,
+      region: "ustecky",
+      package: "kompletni",
+      date_status: "volny",
+    });
+    expect(assessment.verdict).toBe("vzit_s_podminkami");
+    expect(assessment.travel).toMatchObject({
+      zone: "B",
+      travelFeeCzk: 400,
+      overnight: { required: true },
+    });
+
+    const criteria = await tool<{ examples: unknown[] }>(request, "inquiry_criteria_get");
+    expect(criteria.examples.length).toBeGreaterThan(0);
+  });
+});
+
 test.describe("reading", () => {
   test("lists, details and counts the seeded gallery", async ({ request }) => {
     const overview = await tool<{ galleries: { PUBLISHED: number }; weddings: number }>(

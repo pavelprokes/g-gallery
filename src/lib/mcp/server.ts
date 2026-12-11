@@ -35,6 +35,7 @@ const INSTRUCTIONS = [
   "Fotky jsou na veřejném CDN: thumbUrl na mřížku, previewUrl na prohlížení, originalUrl je plná kvalita; ořez a zmenšení na zadaný poměr, rozměry a největší velikost souboru (výchozí 8 MB pro Instagram a Facebook) dá photo_crop.",
   "Nová galerie vzniká jako koncept a hosté ji uvidí až po zveřejnění (gallery_publish) a se sdíleným odkazem.",
   "Mazat, rušit odkazy a nahrávat fotky jde jen v administraci.",
+  "Novou poptávku na focení posoudí inquiry_assess (podle čeho soudí a vzorové případy: inquiry_criteria_get); termín ověř v přehledu zakázek, ne v Google kalendáři.",
 ].join(" ");
 
 export interface ToolCallLog {

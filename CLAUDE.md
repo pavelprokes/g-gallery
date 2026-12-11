@@ -61,6 +61,9 @@ read it before measuring a gallery or claiming something works on a device.
 **`docs/I18N.md`** is the authority for guest-facing localization (cs/en/fr/de/es/sk/pl, adopted 2026-09-23) —
 read it before touching `src/i18n/*`, the message catalogs, the locale switcher, or anything that
 shows a guest a title, venue or promo text (those are translated per row, `translations` JSON).
+**`docs/INQUIRY-GATE.md`** is the authority for the inquiry gate (`inquiry_assess`, built
+2026-12-11) — read it before touching `src/lib/inquiry-gate/*`. Its numbers live in `criteria.ts`
+only, each marked web / smlouva / zakázky / odhad; an `odhad` is never shown to a client as a term.
 **`docs/MCP.md`** is the authority for the MCP server for Claude (`/api/mcp`, adopted 2026-10-25) and
 its OAuth sign-in (`/oauth/authorize`, `/api/oauth/*`, `/.well-known/oauth-*`, `McpGrant`) — read it
 before touching `src/lib/mcp/*` or `src/lib/gallery-admin.ts`, which the admin's Server Actions and
