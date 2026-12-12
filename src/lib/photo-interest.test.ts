@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chapterAt, interestScore } from "./photo-interest";
+import { chapterAt, choosiness, interestScore, liftsInOrder, percentileIn } from "./photo-interest";
 
 const none = { viewers: 0, favorites: 0, reactions: 0, downloads: 0, prints: 0 };
 
@@ -15,6 +15,40 @@ describe("interestScore", () => {
     expect(
       interestScore({ viewers: 10, favorites: 2, reactions: 1, downloads: 1, prints: 1 }),
     ).toBe(10 + 6 + 2 + 3 + 4);
+  });
+
+  it("takes the caller's weights", () => {
+    const only = { viewers: 0, favorites: 1, reactions: 0, downloads: 0, prints: 0 };
+    expect(interestScore({ ...none, viewers: 5, favorites: 2 }, only)).toBe(2);
+  });
+});
+
+describe("choosiness", () => {
+  it("counts a choosy guest whole and a guest who picked everything little", () => {
+    expect(choosiness(1)).toBe(1);
+    expect(choosiness(20)).toBe(1);
+    expect(choosiness(40)).toBe(0.5);
+    expect(choosiness(236)).toBeCloseTo(0.085, 3);
+  });
+});
+
+describe("percentileIn", () => {
+  it("is the share of the gallery scoring lower", () => {
+    const scores = [0, 0, 0, 1, 5];
+    expect(percentileIn(scores, 5)).toBe(80);
+    expect(percentileIn(scores, 1)).toBe(60);
+    expect(percentileIn(scores, 0)).toBe(20);
+    expect(percentileIn([], 3)).toBe(0);
+  });
+});
+
+describe("liftsInOrder", () => {
+  it("evens out the start of a gallery, where every guest begins", () => {
+    // Openers falling along the order; the fifth photo stands out from its neighbours.
+    const lifts = liftsInOrder([40, 35, 30, 25, 60, 15, 10, 5]);
+    expect(lifts[4]).toBeGreaterThan(2);
+    expect(lifts[0]).toBeLessThan(lifts[4]!);
+    expect(liftsInOrder([3])).toEqual([4]);
   });
 });
 
