@@ -2609,7 +2609,8 @@ function GalleryViewInner({
         const response = await fetch(`/api/g/${encodeURIComponent(token)}/zip`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ photoIds: ids }),
+          // The guest's key, so a picked photo's download counts once per guest (photos_top).
+          body: JSON.stringify({ photoIds: ids, anonKey: getViewerId() ?? undefined }),
         });
         if (!response.ok) {
           // The UI message stays generic and calm either way — this is only

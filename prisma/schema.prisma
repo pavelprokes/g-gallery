@@ -629,6 +629,11 @@ enum ActivityType {
   PROMO_CLICK
   /// A correction written in the corrections mode (docs/CORRECTIONS.md).
   CORRECTION
+  /// One photo of a guest's selection download (one photo or a few picked), one
+  /// row per photo, for `photos_top`. Never in the feed: the archive's own
+  /// DOWNLOAD row already says it happened. "Download all" writes none — a
+  /// whole gallery says nothing about any one photo.
+  PHOTO_DOWNLOAD
 
   @@schema("g_gallery")
 }

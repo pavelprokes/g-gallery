@@ -204,6 +204,54 @@ test.describe("reading", () => {
     expect(photo.downloadUrl).toContain("X-Amz-Signature=");
   });
 
+  test("ranks photos by what guests did with them, downloads included", async ({ request }) => {
+    type Top = {
+      total: number;
+      photos: { id: string; fileName: string; score: number; downloads: number }[];
+    };
+    // The filters gallery: a print beats a heart beats a photo opened three times by one guest.
+    const list = await tool<{ galleries: { id: string }[] }>(request, "galleries_list", {
+      query: "E2E Filtry",
+    });
+    const filters = await tool<Top>(request, "photos_top", { gallery_id: list.galleries[0]!.id });
+    expect(filters.photos.map((photo) => [photo.fileName, photo.score])).toEqual([
+      ["svatba_0002_PPR1002.jpg", 4],
+      ["svatba_0001_PPR1001.jpg", 3],
+      ["svatba_0003_PPR1003.jpg", 1],
+    ]);
+    const nothing = await tool<Top>(request, "photos_top", {
+      gallery_id: list.galleries[0]!.id,
+      chapter: "no such chapter",
+    });
+    expect(nothing.total).toBe(0);
+    await tool<Top>(request, "photos_top", { kind: "details", shape: "landscape" });
+
+    // A guest's selection download counts for each photo in it, once per guest.
+    const page = await tool<{ photos: { id: string }[] }>(request, "photos_list", {
+      gallery_id: seed.galleryId,
+      filter: "photos",
+      limit: 1,
+    });
+    const picked = page.photos[0]!.id;
+    const downloadsOf = async () =>
+      (
+        await tool<Top>(request, "photos_top", { gallery_id: seed.galleryId, limit: 30 })
+      ).photos.find((photo) => photo.id === picked)?.downloads ?? 0;
+    const before = await downloadsOf();
+    const anonKey = crypto.randomUUID();
+    const beacon = await request.post(`/api/g/${seed.token}/activity`, {
+      data: { anonKey, type: "GALLERY_VIEW" },
+    });
+    expect(beacon.status()).toBe(204);
+    const download = (data: object) =>
+      request.post(`/api/g/${seed.token}/zip`, { data: { photoIds: [picked], ...data } });
+    // Once per guest: a repeat adds nothing, and so does a caller no guest is behind.
+    for (const data of [{ anonKey }, { anonKey }, {}, { anonKey: crypto.randomUUID() }]) {
+      expect((await download(data)).ok()).toBe(true);
+    }
+    expect(await downloadsOf()).toBe(before + 1);
+  });
+
   test("crops photos to an aspect and a size, and says what it could not", async ({ request }) => {
     const page = await tool<{ photos: { id: string }[] }>(request, "photos_list", {
       gallery_id: seed.galleryId,

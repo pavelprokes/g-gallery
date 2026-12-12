@@ -21,6 +21,7 @@ describe("tools the agent token gets", () => {
         "photo_crop",
         "photo_get",
         "photos_list",
+        "photos_top",
         "print_order_get",
         "wedding_get",
         "weddings_list",
