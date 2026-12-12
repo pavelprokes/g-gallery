@@ -159,20 +159,21 @@ admin to. Revoking: remove or change the variable and redeploy.
 
 Read (`readOnlyHint`):
 
-| Tool               | What                                                                                                                                              |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `overview`         | Galleries by status, weddings, photos/videos, storage, 14-day visits, open corrections, prints                                                    |
-| `galleries_list`   | Filter by status, wedding, title, trash; cover thumb, guest link, admin link                                                                      |
-| `gallery_get`      | Everything about one gallery: share links (URL, password, expiry, permissions, PIN), chapters, counts, archive                                    |
-| `gallery_stats`    | Visits and viewers (all time + per day), downloads, favourites, reactions, prints by viewer, guest uploads, corrections, promo clicks, top photos |
-| `weddings_list`    | Weddings with cover, guest URL                                                                                                                    |
-| `wedding_get`      | Cards in page order, and whether a guest actually sees each (`isCardVisible`)                                                                     |
-| `photos_list`      | Photos in the guests' order (`photoOrderBy`), filters (incl. `details`, as the admin's "Detaily"); ≤ 40 full rows or ≤ 60 `compact` ones a page   |
-| `photo_get`        | One photo or video in full: metadata, Lightroom marks, faces/people, sharp part (`focus`, `detail`), engagement, corrections, full-quality URLs   |
-| `photo_crop`       | 1–20 photos cut as asked (aspect + gravity/point, or an exact rect) and resized by Cloudflare, always under `max_bytes` (default 8 MB) (§Crops)   |
-| `activity_recent`  | What guests did lately (no view heartbeats)                                                                                                       |
-| `corrections_list` | The couple's corrections                                                                                                                          |
-| `print_order_get`  | Whole print list, and the 15-minute download links 40 a page                                                                                      |
+| Tool               | What                                                                                                                                                |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `overview`         | Galleries by status, weddings, photos/videos, storage, 14-day visits, open corrections, prints                                                      |
+| `galleries_list`   | Filter by status, wedding, title, trash; cover thumb, guest link, admin link                                                                        |
+| `gallery_get`      | Everything about one gallery: share links (URL, password, expiry, permissions, PIN), chapters, counts, archive                                      |
+| `gallery_stats`    | Visits and viewers (all time + per day), downloads, favourites, reactions, prints by viewer, guest uploads, corrections, promo clicks, top photos   |
+| `weddings_list`    | Weddings with cover, guest URL                                                                                                                      |
+| `wedding_get`      | Cards in page order, and whether a guest actually sees each (`isCardVisible`)                                                                       |
+| `photos_list`      | Photos in the guests' order (`photoOrderBy`), filters (incl. `details`, as the admin's "Detaily"); ≤ 40 full rows or ≤ 60 `compact` ones a page     |
+| `photo_get`        | One photo or video in full: metadata, Lightroom marks, faces/people, sharp part (`focus`, `detail`), engagement, corrections, full-quality URLs     |
+| `photos_top`       | Photos ranked by what guests did with them, across all published galleries or one gallery/wedding; `kind`, `shape`, `chapter` filters (§Top photos) |
+| `photo_crop`       | 1–20 photos cut as asked (aspect + gravity/point, or an exact rect) and resized by Cloudflare, always under `max_bytes` (default 8 MB) (§Crops)     |
+| `activity_recent`  | What guests did lately (no view heartbeats)                                                                                                         |
+| `corrections_list` | The couple's corrections                                                                                                                            |
+| `print_order_get`  | Whole print list, and the 15-minute download links 40 a page                                                                                        |
 
 Write (not offered to the agent token, §Agent token) — create or set, all through `src/lib/gallery-admin.ts`, the same code the admin's Server
 Actions call: `gallery_create` (draft, or published inside a wedding with its card link),
@@ -216,6 +217,22 @@ crops and resizes, the server only writes the address and never sees a byte.
   imgproxy `crop:w:h:nowe:x:y` + `rs:fit`; nothing when transformations are off. Unlike the other
   addresses this is a **new billable transformation** per distinct crop (the `HEAD` makes it, the
   platform then fetches it from the cache) — the agent asks only for crops it will publish.
+
+### Top photos
+
+`photos_top` (adopted 2026-12-12, for the social-media agent: pick photos people loved, and turn
+what they loved into content ideas) ranks the owner's own still photos — no guest uploads, no
+videos, none with an open correction — by `src/lib/photo-interest.ts`: guests who opened it ×1,
+reactions ×2, favourites ×3, downloads ×3, print picks ×4, every count per guest. The counts travel
+with the score so a caller can re-rank by one of them. Scope: all published, untrashed galleries,
+or one gallery / wedding (drafts included when named). Filters: `kind` (`people`, `details` — the
+admin's Detaily filter, so unscanned photos fit neither), `shape` and `chapter` (part of the
+chapter title, diacritics ignored); each photo comes with the chapter it falls in.
+
+Per-photo downloads (`ActivityType.PHOTO_DOWNLOAD`, since 2026-12-12) are written by the archive
+route for a guest's **picked selection** only — one row per photo, beside the archive's single
+`DOWNLOAD` row the feed shows. "Download all" writes none: a whole gallery says nothing about any
+one photo. Older downloads were never recorded per photo.
 
 Showing a photo _inside_ the conversation (MCP `image` content) would mean fetching its bytes in a
 Vercel function — that is the invariant, so it is deliberately not done.

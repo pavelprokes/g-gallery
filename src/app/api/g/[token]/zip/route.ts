@@ -96,6 +96,17 @@ export async function POST(request: Request, ctx: RouteContext<"/api/g/[token]/z
   await prisma.activityEvent.create({
     data: { galleryId: access.shareLink.galleryId, type: "DOWNLOAD" },
   });
+  // Per photo only for a picked selection: which photos guests want to keep
+  // (`photos_top`). Not in the feed (src/lib/feed.ts reads only its own types).
+  if (photoIds.length > 0) {
+    await prisma.activityEvent.createMany({
+      data: photos.map((photo) => ({
+        galleryId: access.shareLink.galleryId,
+        photoId: photo.id,
+        type: "PHOTO_DOWNLOAD" as const,
+      })),
+    });
+  }
 
   trackServerEvent({
     name: "gallery-download",
