@@ -27,6 +27,11 @@ export interface McpCaller {
   email: string;
   /** This deployment's origin — what share and admin links in results point at. */
   origin: string;
+  /**
+   * Signed in with the agent token (docs/MCP.md §Agent token): only the tools
+   * that change nothing are listed or callable.
+   */
+  readOnly?: true;
 }
 
 export interface McpToolAnnotations {

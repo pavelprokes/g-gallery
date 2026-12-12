@@ -249,6 +249,16 @@ async function handleLegacy(
 }
 
 /**
+ * What this caller may see and call. The agent token (docs/MCP.md §Agent token)
+ * gets only the tools that change nothing — filtered here, by the same flag the
+ * client is shown, so a new write tool is never listed for it by accident and
+ * calling one by name answers "Unknown tool".
+ */
+export function toolsFor(caller: McpCaller, tools: readonly McpTool[]): readonly McpTool[] {
+  return caller.readOnly ? tools.filter((tool) => tool.annotations.readOnlyHint) : tools;
+}
+
+/**
  * One JSON-RPC message in, one HTTP status and body out. Dual-era: a request
  * carrying `_meta["io.modelcontextprotocol/protocolVersion"]` is MCP 2026-07-28
  * (no `initialize`, headers must agree with the body), anything else is the
@@ -256,7 +266,7 @@ async function handleLegacy(
  */
 export async function handleMcpRequest(request: McpHttpRequest): Promise<McpHttpResponse> {
   const { message } = request;
-  const tools = request.tools ?? ALL_TOOLS;
+  const tools = toolsFor(request.caller, request.tools ?? ALL_TOOLS);
   if (!isRecord(message) || message.jsonrpc !== "2.0") {
     return fail(400, null, JSON_RPC_ERROR.invalidRequest, "Invalid Request");
   }

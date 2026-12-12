@@ -3,9 +3,9 @@ import { z } from "zod";
 
 vi.mock("./tools", () => ({ ALL_TOOLS: [] }));
 
-import { decodeHeaderValue, handleMcpRequest, type McpHttpRequest } from "./server";
+import { decodeHeaderValue, handleMcpRequest, toolsFor, type McpHttpRequest } from "./server";
 import { defineTool, jsonResult } from "./tool";
-import { McpToolError, type McpCaller } from "./types";
+import { JSON_RPC_ERROR, McpToolError, type McpCaller } from "./types";
 
 const caller: McpCaller = {
   userId: "user_1",
@@ -242,5 +242,34 @@ describe("message shapes", () => {
       status: 400,
       body: { error: { code: -32602 } },
     });
+  });
+});
+
+describe("read-only caller (agent token)", () => {
+  const agent: McpCaller = { ...caller, readOnly: true };
+  const asAgent = (message: unknown) =>
+    handleMcpRequest({ message, headers: {}, caller: agent, tools });
+
+  it("lists only the tools that change nothing", async () => {
+    const { body } = await asAgent(rpc("tools/list"));
+    const listed = resultOf<{ tools: { name: string }[] }>(body).tools;
+    expect(listed.map((tool) => tool.name)).toEqual(["echo"]);
+  });
+
+  it("cannot call a write tool by name, and still calls a read one", async () => {
+    const write = await asAgent(
+      rpc("tools/call", { name: "failing", arguments: { kind: "tool" } }),
+    );
+    expect(write.body).toMatchObject({
+      error: { code: JSON_RPC_ERROR.invalidParams, message: "Unknown tool: failing" },
+    });
+
+    const read = await asAgent(rpc("tools/call", { name: "echo", arguments: { text: "ahoj" } }));
+    expect(resultOf<{ isError?: boolean }>(read.body).isError).toBeUndefined();
+  });
+
+  it("leaves every tool to a full caller", () => {
+    expect(toolsFor(caller, tools)).toBe(tools);
+    expect(toolsFor(agent, tools)).toEqual([echo]);
   });
 });
