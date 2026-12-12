@@ -21,6 +21,8 @@ export const maxDuration = 15;
 const bodySchema = z.object({
   /** Empty means the whole gallery — the same request shape either way. */
   photoIds: z.array(z.string().min(1)).max(2000),
+  /** The guest's first-party key (as the beacons send it): per-photo downloads count per guest. */
+  anonKey: z.uuid().optional(),
 });
 
 export async function POST(request: Request, ctx: RouteContext<"/api/g/[token]/zip">) {
@@ -43,7 +45,7 @@ export async function POST(request: Request, ctx: RouteContext<"/api/g/[token]/z
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "invalid_body" }, { status: 400 });
 
-  const { photoIds } = parsed.data;
+  const { photoIds, anonKey } = parsed.data;
 
   // Photos are filtered by galleryId as well as by id: a viewer must not be
   // able to name a photo from someone else's gallery and have it signed.
@@ -96,17 +98,8 @@ export async function POST(request: Request, ctx: RouteContext<"/api/g/[token]/z
   await prisma.activityEvent.create({
     data: { galleryId: access.shareLink.galleryId, type: "DOWNLOAD" },
   });
-  // Per photo only for a picked selection: which photos guests want to keep
-  // (`photos_top`). Not in the feed (src/lib/feed.ts reads only its own types).
-  if (photoIds.length > 0) {
-    await prisma.activityEvent.createMany({
-      data: photos.map((photo) => ({
-        galleryId: access.shareLink.galleryId,
-        photoId: photo.id,
-        type: "PHOTO_DOWNLOAD" as const,
-      })),
-    });
-  }
+  if (photoIds.length > 0 && anonKey)
+    await recordPhotoDownloads(access.shareLink.galleryId, anonKey, photos);
 
   trackServerEvent({
     name: "gallery-download",
@@ -118,6 +111,47 @@ export async function POST(request: Request, ctx: RouteContext<"/api/g/[token]/z
     url: workerUrl,
     manifest: await signManifest(manifest, secret),
     count: photos.length,
+  });
+}
+
+/**
+ * Which photos guests want to keep (`photos_top`): one PHOTO_DOWNLOAD per photo
+ * of a picked selection, once per guest — a known viewer only, so repeating the
+ * download or calling the route without the gallery's cookie adds nothing.
+ * Not in the feed (src/lib/feed.ts reads only its own types); a viewer who
+ * opted out leaves no trace, as with every other event.
+ */
+async function recordPhotoDownloads(
+  galleryId: string,
+  anonKey: string,
+  photos: readonly { id: string }[],
+) {
+  const viewer = await prisma.viewer.findUnique({
+    where: { galleryId_anonKey: { galleryId, anonKey } },
+    select: { id: true, optedOut: true },
+  });
+  if (!viewer || viewer.optedOut) return;
+  const already = new Set(
+    (
+      await prisma.activityEvent.findMany({
+        where: {
+          viewerId: viewer.id,
+          type: "PHOTO_DOWNLOAD",
+          photoId: { in: photos.map((photo) => photo.id) },
+        },
+        select: { photoId: true },
+      })
+    ).map((row) => row.photoId),
+  );
+  await prisma.activityEvent.createMany({
+    data: photos
+      .filter((photo) => !already.has(photo.id))
+      .map((photo) => ({
+        galleryId,
+        photoId: photo.id,
+        viewerId: viewer.id,
+        type: "PHOTO_DOWNLOAD" as const,
+      })),
   });
 }
 

@@ -32,6 +32,16 @@ function shapeOf(width: number | null, height: number | null) {
 const countBy = (rows: { photoId: string | null; _count: { _all: number } }[]) =>
   new Map(rows.flatMap((row) => (row.photoId ? [[row.photoId, row._count._all] as const] : [])));
 
+/** Distinct guests per photo, from `(photoId, viewerId)` groups. */
+function guestsPer(pairs: { photoId: string | null; viewerId: string | null }[]) {
+  const guests = new Map<string, number>();
+  for (const pair of pairs) {
+    if (pair.photoId && pair.viewerId)
+      guests.set(pair.photoId, (guests.get(pair.photoId) ?? 0) + 1);
+  }
+  return guests;
+}
+
 export const photosTop = defineTool({
   name: "photos_top",
   title: "Nejoblíbenější fotky",
@@ -90,9 +100,8 @@ export const photosTop = defineTool({
         where: { ...inScope, type: "PHOTO_VIEW", photoId: { not: null } },
       }),
       prisma.activityEvent.groupBy({
-        by: ["photoId"],
+        by: ["photoId", "viewerId"],
         where: { ...inScope, type: "PHOTO_DOWNLOAD", photoId: { not: null } },
-        _count: { _all: true },
       }),
       prisma.favorite.groupBy({
         by: ["photoId"],
@@ -111,13 +120,9 @@ export const photosTop = defineTool({
       }),
     ]);
 
-    const viewers = new Map<string, number>();
-    for (const pair of viewerPairs) {
-      if (pair.photoId) viewers.set(pair.photoId, (viewers.get(pair.photoId) ?? 0) + 1);
-    }
     const counts = {
-      viewers,
-      downloads: countBy(downloads),
+      viewers: guestsPer(viewerPairs),
+      downloads: guestsPer(downloads),
       favorites: countBy(favorites),
       reactions: countBy(reactions),
       prints: countBy(prints),

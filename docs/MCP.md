@@ -230,7 +230,8 @@ admin's Detaily filter, so unscanned photos fit neither), `shape` and `chapter` 
 chapter title, diacritics ignored); each photo comes with the chapter it falls in.
 
 Per-photo downloads (`ActivityType.PHOTO_DOWNLOAD`, since 2026-12-12) are written by the archive
-route for a guest's **picked selection** only — one row per photo, beside the archive's single
+route for a guest's **picked selection** only — one row per photo and guest (the gallery's
+`anonKey`, sent like the beacons; no known viewer, an opted-out one or a repeat writes nothing), beside the archive's single
 `DOWNLOAD` row the feed shows. "Download all" writes none: a whole gallery says nothing about any
 one photo. Older downloads were never recorded per photo.
 
