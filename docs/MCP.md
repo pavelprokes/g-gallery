@@ -220,14 +220,26 @@ crops and resizes, the server only writes the address and never sees a byte.
 
 ### Top photos
 
-`photos_top` (adopted 2026-12-12, for the social-media agent: pick photos people loved, and turn
-what they loved into content ideas) ranks the owner's own still photos — no guest uploads, no
-videos, none with an open correction — by `src/lib/photo-interest.ts`: guests who opened it ×1,
-reactions ×2, favourites ×3, downloads ×3, print picks ×4, every count per guest. The counts travel
-with the score so a caller can re-rank by one of them. Scope: all published, untrashed galleries,
-or one gallery / wedding (drafts included when named). Filters: `kind` (`people`, `details` — the
-admin's Detaily filter, so unscanned photos fit neither), `shape` and `chapter` (part of the
-chapter title, diacritics ignored); each photo comes with the chapter it falls in.
+`photos_top` (adopted 2026-12-12, reworked 2026-12-13 after the agent's first test) ranks the
+owner's own still photos — no guest uploads, no videos, none with an open correction — by what
+guests did with them (`src/lib/photo-interest.ts`):
+
+- **`score`** — guests who opened it ×1, reactions ×2, favourites ×3, downloads ×3, print picks ×4,
+  every count per guest; `weights` overrides any of them. A guest's hearts and print picks count
+  whole up to 20 in a gallery and `20 / picks` each beyond (a couple picking 236 photos for the
+  album says little about any one of them).
+- **`percentile`** — the share of the gallery's photos scoring lower: a photo against its own
+  audience, so a gallery with 79 guests doesn't bury one with 8. The default rank across
+  galleries, with at most `per_gallery` (default 3) from each.
+- **`lift`** — openers against the ±10 photos around it in the gallery's order: guests browse from
+  the first photo, so raw openers favour a gallery's start.
+- `viewers` (guests who opened it) and `opens` (times) apart; `faces`, `xmpRating`, chapter.
+
+Filters: `weddings_only` (galleries in a wedding — no portfolio "Web:" galleries),
+`exclude_gallery_ids`, `kind` (`people`, `details` — the admin's Detaily filter), `max_faces`
+(2 = the couple without a crowd; group photos are opened by guests looking for themselves),
+`min_rating`, `shape`, `chapter` (part of the title, diacritics ignored; galleries without chapters
+drop out). Unscanned photos fit neither `kind` nor `max_faces`.
 
 Per-photo downloads (`ActivityType.PHOTO_DOWNLOAD`, since 2026-12-12) are written by the archive
 route for a guest's **picked selection** only — one row per photo and guest (the gallery's

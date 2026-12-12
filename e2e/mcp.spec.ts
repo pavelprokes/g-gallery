@@ -225,6 +225,31 @@ test.describe("reading", () => {
     });
     expect(nothing.total).toBe(0);
     await tool<Top>(request, "photos_top", { kind: "details", shape: "landscape" });
+    // Own weights: hearts only.
+    const hearts = await tool<Top>(request, "photos_top", {
+      gallery_id: list.galleries[0]!.id,
+      weights: { viewers: 0, prints: 0 },
+    });
+    expect(hearts.photos[0]!.fileName).toBe("svatba_0001_PPR1001.jpg");
+    // Across galleries: ranked by percentile, never more than per_gallery from one gallery.
+    const across = await tool<{
+      rankBy: string;
+      photos: { gallery: { id: string }; percentile: number; lift: number }[];
+    }>(request, "photos_top", { per_gallery: 1, limit: 30, rank_by: "lift", weddings_only: false });
+    expect(across.rankBy).toBe("lift");
+    const perGallery = new Map<string, number>();
+    for (const photo of across.photos) {
+      perGallery.set(photo.gallery.id, (perGallery.get(photo.gallery.id) ?? 0) + 1);
+      expect(photo.percentile).toBeGreaterThanOrEqual(0);
+      expect(photo.lift).toBeGreaterThan(0);
+    }
+    expect(Math.max(...perGallery.values())).toBe(1);
+    const excluded = await tool<{ photos: { gallery: { id: string } }[] }>(request, "photos_top", {
+      exclude_gallery_ids: [list.galleries[0]!.id],
+      limit: 30,
+      per_gallery: 30,
+    });
+    expect(excluded.photos.some((photo) => photo.gallery.id === list.galleries[0]!.id)).toBe(false);
 
     // A guest's selection download counts for each photo in it, once per guest.
     const page = await tool<{ photos: { id: string }[] }>(request, "photos_list", {
