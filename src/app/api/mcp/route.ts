@@ -100,7 +100,14 @@ async function respond(request: Request): Promise<Response> {
     },
     caller,
     onToolCall: (log) =>
-      console.info(JSON.stringify({ event: "mcp.tool_call", email: caller.email, ...log })),
+      console.info(
+        JSON.stringify({
+          event: "mcp.tool_call",
+          email: caller.email,
+          readOnly: caller.readOnly ?? false,
+          ...log,
+        }),
+      ),
   });
   if (!body) return new Response(null, { status, headers: NO_STORE });
   return json(body, status);

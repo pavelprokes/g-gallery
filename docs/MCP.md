@@ -134,6 +134,27 @@ Then any MCP client that can send a header:
 Revoking: remove or change the variable and redeploy. It does not expire on its own — treat it
 like a password.
 
+### Agent token
+
+The same as the service token, but **read-only** (adopted 2026-12-12): for an autonomous agent
+(Paperclip) that should look and never change anything, while the service token stays with the
+marketing site, which needs it as it is. It acts as the same `MCP_SERVICE_EMAIL`; only its SHA-256
+is stored, in `MCP_AGENT_TOKEN_SHA256`. A caller signed in with it sees and can call only the tools
+marked `readOnlyHint` (§Tools, the Read table) — `src/lib/mcp/server.ts` `toolsFor` filters by that
+same flag, so a write tool added later is never offered to it, and calling one by name answers
+"Unknown tool". It is checked before the service token, so the same hash in both variables gives
+the lesser access. Tool calls are logged with `readOnly: true`.
+
+```bash
+TOKEN="gga_$(openssl rand -base64 36 | tr '+/' '-_' | tr -d '=')"   # keep it in Paperclip only
+printf %s "$TOKEN" | shasum -a 256 | cut -d' ' -f1                  # → MCP_AGENT_TOKEN_SHA256 on Vercel
+```
+
+Read-only still means everything the Read tools return: working guest links (`galleries_list`,
+`gallery_get`, `weddings_list`; a password only as yes/no, but the corrections PIN in clear),
+names guests typed in (`activity_recent`), the couple's corrections and 15-minute download links. Give it only to an agent you would show the
+admin to. Revoking: remove or change the variable and redeploy.
+
 ## Tools
 
 Read (`readOnlyHint`):
@@ -153,7 +174,7 @@ Read (`readOnlyHint`):
 | `corrections_list` | The couple's corrections                                                                                                                          |
 | `print_order_get`  | Whole print list, and the 15-minute download links 40 a page                                                                                      |
 
-Write — create or set, all through `src/lib/gallery-admin.ts`, the same code the admin's Server
+Write (not offered to the agent token, §Agent token) — create or set, all through `src/lib/gallery-admin.ts`, the same code the admin's Server
 Actions call: `gallery_create` (draft, or published inside a wedding with its card link),
 `gallery_update`, `gallery_publish`, `gallery_unpublish` (`destructiveHint`: every link stops),
 `gallery_set_cover`, `share_link_create`, `share_link_set_permissions`, `wedding_create`,

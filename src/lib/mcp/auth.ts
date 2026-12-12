@@ -35,19 +35,29 @@ function devTokenEmail(token: string): string | null {
 const SERVICE_TOKEN_MIN_LENGTH = 40;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 
+/** Whether `token` is the one whose SHA-256 the environment variable `hashVariable` holds. */
+function matchesHashedToken(token: string, hashVariable: string): boolean {
+  const expected = process.env[hashVariable]?.trim().toLowerCase();
+  if (!expected || !SHA256_HEX.test(expected)) return false;
+  if (token.length < SERVICE_TOKEN_MIN_LENGTH) return false;
+  return timingSafeEqual(digest(token), Buffer.from(expected, "hex"));
+}
+
 /**
- * The service token (docs/MCP.md §Service token): one long-lived secret for a
- * client that cannot do the browser sign-in — an agent on the photographer's
- * own server. Unlike the development token it works in production, so only
- * its SHA-256 lives in the environment (`MCP_SERVICE_TOKEN_SHA256`): a leaked
- * Vercel environment does not hand out the token itself.
+ * The static tokens that work in production (docs/MCP.md §Service token,
+ * §Agent token), for a client that cannot do the browser sign-in: an agent on
+ * the photographer's own server. Only their SHA-256 lives in the environment,
+ * so a leaked Vercel environment does not hand out a token. Both act as
+ * `MCP_SERVICE_EMAIL`; the agent token (`MCP_AGENT_TOKEN_SHA256`) only reads.
+ * It is checked first, so the same hash in both variables means less access,
+ * never more.
  */
-function serviceTokenEmail(token: string): string | null {
-  const expected = process.env.MCP_SERVICE_TOKEN_SHA256?.trim().toLowerCase();
+function staticTokenCaller(token: string): { email: string; readOnly: boolean } | null {
   const email = process.env.MCP_SERVICE_EMAIL;
-  if (!expected || !SHA256_HEX.test(expected) || !email) return null;
-  if (token.length < SERVICE_TOKEN_MIN_LENGTH) return null;
-  return timingSafeEqual(digest(token), Buffer.from(expected, "hex")) ? email : null;
+  if (!email) return null;
+  if (matchesHashedToken(token, "MCP_AGENT_TOKEN_SHA256")) return { email, readOnly: true };
+  if (matchesHashedToken(token, "MCP_SERVICE_TOKEN_SHA256")) return { email, readOnly: false };
+  return null;
 }
 
 export async function resolveMcpCaller(headers: Headers, issuer: string): Promise<McpAuthResult> {
@@ -60,9 +70,10 @@ export async function resolveMcpCaller(headers: Headers, issuer: string): Promis
       invalidToken: false,
     };
   }
-  const staticEmail = devTokenEmail(token) ?? serviceTokenEmail(token);
-  const lookup = staticEmail
-    ? { email: staticEmail }
+  const devEmail = devTokenEmail(token);
+  const staticCaller = devEmail ? { email: devEmail, readOnly: false } : staticTokenCaller(token);
+  const lookup = staticCaller
+    ? { email: staticCaller.email }
     : await findGrantForAccessToken(token, issuer).then((grant) =>
         grant ? { id: grant.userId } : null,
       );
@@ -83,5 +94,12 @@ export async function resolveMcpCaller(headers: Headers, issuer: string): Promis
       invalidToken: false,
     };
   }
-  return { ok: true, caller: { ...caller, origin: issuer } };
+  return {
+    ok: true,
+    caller: {
+      ...caller,
+      origin: issuer,
+      ...(staticCaller?.readOnly ? { readOnly: true as const } : {}),
+    },
+  };
 }
