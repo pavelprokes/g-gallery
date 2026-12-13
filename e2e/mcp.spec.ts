@@ -207,7 +207,7 @@ test.describe("reading", () => {
   test("ranks photos by what guests did with them, downloads included", async ({ request }) => {
     type Top = {
       total: number;
-      photos: { id: string; fileName: string; score: number; downloads: number }[];
+      photos: { id: string; fileName: string; score: number; downloads: number; why: string }[];
     };
     // The filters gallery: a print beats a heart beats a photo opened three times by one guest.
     const list = await tool<{ galleries: { id: string }[] }>(request, "galleries_list", {
@@ -235,7 +235,13 @@ test.describe("reading", () => {
     const across = await tool<{
       rankBy: string;
       photos: { gallery: { id: string }; percentile: number; lift: number }[];
-    }>(request, "photos_top", { per_gallery: 1, limit: 30, rank_by: "lift", weddings_only: false });
+    }>(request, "photos_top", {
+      per_gallery: 1,
+      limit: 30,
+      rank_by: "lift",
+      weddings_only: false,
+      min_viewers: 0,
+    });
     expect(across.rankBy).toBe("lift");
     const perGallery = new Map<string, number>();
     for (const photo of across.photos) {
@@ -244,6 +250,16 @@ test.describe("reading", () => {
       expect(photo.lift).toBeGreaterThan(0);
     }
     expect(Math.max(...perGallery.values())).toBe(1);
+    // By default a photo fewer than 3 guests opened is noise across galleries, and is left out.
+    const quiet = await tool<{
+      minViewers: number;
+      galleries: unknown[];
+      photos: { viewers: number; why: string }[];
+    }>(request, "photos_top", { limit: 30 });
+    expect(quiet.minViewers).toBe(3);
+    expect(quiet.galleries.length).toBeGreaterThan(0);
+    for (const photo of quiet.photos) expect(photo.viewers).toBeGreaterThanOrEqual(3);
+    expect(filters.photos.map((photo) => photo.why)[0]).toContain("do tisku");
     const excluded = await tool<{ photos: { gallery: { id: string } }[] }>(request, "photos_top", {
       exclude_gallery_ids: [list.galleries[0]!.id],
       limit: 30,
