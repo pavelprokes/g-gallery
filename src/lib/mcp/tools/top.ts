@@ -13,6 +13,8 @@ import {
   chapterAt,
   choosiness,
   INTEREST_WEIGHTS,
+  frameKey,
+  guestsOpened,
   interestScore,
   liftsInOrder,
   LOW_DATA_VIEWERS,
@@ -49,7 +51,7 @@ function whyOf(
   const parts = [`p${row.percentile} v galerii`];
   if (row.lift >= 1.15)
     parts.push(`${row.lift.toLocaleString("cs-CZ")}× víc hostů než fotky kolem`);
-  parts.push(`${counts.viewers} hostů otevřelo`);
+  parts.push(guestsOpened(counts.viewers));
   if (counts.favorites) parts.push(`${counts.favorites}× srdíčko`);
   if (counts.reactions) parts.push(`${counts.reactions}× reakce`);
   if (counts.downloads) parts.push(`${counts.downloads}× staženo`);
@@ -63,7 +65,7 @@ export const photosTop = defineTool({
   name: "photos_top",
   title: "Nejoblíbenější fotky",
   description:
-    "Fotky seřazené podle zájmu hostů — napříč zveřejněnými galeriemi, nebo v jedné galerii či svatbě. Jen vlastní fotky (ne od hostů, ne videa) bez otevřené připomínky. U každé: score (otevřeli ×1, reakce ×2, srdíčka ×3, stažení ×3, tisk ×4 — vše po hostech; srdíčka a tisk hosta, který jich dal přes 20, váží méně), percentile (0–100: kolik fotek téže galerie má nižší skóre — porovnává fotku s jejím publikem), lift (kolikrát víc hostů ji otevřelo než fotky kolem ní v pořadí galerie — očišťuje to, že hosté procházejí od začátku), opens a viewers zvlášť, počty, kapitola, obličeje, Lightroom a adresy na CDN. Bez galerie řadí podle percentilu a z každé galerie vezme nejvýš per_gallery fotek. Stahování po fotkách se zaznamenává od 12. 12. 2026.",
+    "Fotky seřazené podle zájmu hostů — napříč zveřejněnými galeriemi, nebo v jedné galerii či svatbě. Jen vlastní fotky (ne od hostů, ne videa) bez otevřené připomínky. U každé: score (otevřeli ×1, reakce ×2, srdíčka ×3, stažení ×3, tisk ×4 — vše po hostech; srdíčka a tisk hosta, který jich dal přes 20, váží méně), percentile (0–100: kolik fotek téže galerie má nižší skóre — porovnává fotku s jejím publikem), lift (kolikrát víc hostů ji otevřelo než fotky kolem ní v pořadí galerie — očišťuje to, že hosté procházejí od začátku), opens a viewers zvlášť, počty, kapitola, obličeje, Lightroom a adresy na CDN. Bez galerie řadí podle percentilu, z jedné svatby vezme nejvýš per_wedding fotek (všechny její galerie dohromady; stejný snímek z „1. setu“ a plné galerie jen jednou) a vynechá fotky, které otevřeli méně než 3 hosté (lowData). Stahování po fotkách se zaznamenává od 12. 12. 2026.",
   input: z.strictObject({
     gallery_id: z.string().min(1).max(64).optional().describe("Jen tato galerie."),
     wedding_id: z.string().min(1).max(64).optional().describe("Jen galerie této svatby."),
@@ -121,15 +123,22 @@ export const photosTop = defineTool({
       .enum(RANKS)
       .optional()
       .describe("percentile (výchozí bez gallery_id), score (výchozí s gallery_id), lift."),
-    per_gallery: z
+    per_wedding: z
       .number()
       .int()
       .min(1)
       .max(PAGE_MAX)
       .optional()
       .describe(
-        "Nejvýš tolik fotek z jedné galerie (výchozí 3 bez gallery_id a wedding_id, jinak bez omezení).",
+        "Nejvýš tolik fotek z jedné svatby — všech jejích galerií dohromady; galerie bez svatby se počítá zvlášť (výchozí 3 bez gallery_id a wedding_id, jinak bez omezení).",
       ),
+    per_gallery: z
+      .number()
+      .int()
+      .min(1)
+      .max(PAGE_MAX)
+      .optional()
+      .describe("Nejvýš tolik fotek z jedné galerie (výchozí bez omezení)."),
     weights: z
       .strictObject({
         viewers: weight,
@@ -171,6 +180,7 @@ export const photosTop = defineTool({
       select: {
         id: true,
         title: true,
+        eventId: true,
         photoOrder: true,
         chapters: { select: { title: true, ...CHAPTER_START_SELECT } },
       },
@@ -336,12 +346,12 @@ export const photosTop = defineTool({
         // Not scanned yet: neither the kind nor the face count can be told, so it is left out.
         if (!faces) return [];
         if (args.max_faces !== undefined && faces.faces.length > args.max_faces) return [];
-        if (
-          args.kind !== "all" &&
-          (args.kind === "details") !== isDetailShot(faces, photo.faceTags)
-        ) {
-          return [];
-        }
+        // A detail has no face at all (unless max_faces says otherwise): the admin's Detaily
+        // filter alone lets a soft-faced crowd through when one sharp object stands out.
+        const detail =
+          isDetailShot(faces, photo.faceTags) &&
+          (args.max_faces !== undefined || faces.faces.length === 0);
+        if (args.kind !== "all" && (args.kind === "details") !== detail) return [];
       }
       const chapter = chapterAt(
         startsOf.get(gallery.id) ?? [],
@@ -369,15 +379,25 @@ export const photosTop = defineTool({
     const sorted = rows.toSorted(
       (a, b) => key(b) - key(a) || b.score - a.score || (a.photo.id < b.photo.id ? -1 : 1),
     );
-    const cap = args.per_gallery ?? (named ? undefined : 3);
-    const taken = new Map<string, number>();
-    const ranked = cap
-      ? sorted.filter((row) => {
-          const count = taken.get(row.gallery.id) ?? 0;
-          taken.set(row.gallery.id, count + 1);
-          return count < cap;
-        })
-      : sorted;
+    // One frame once per wedding: its "1. set" holds the same frames renumbered, so the better
+    // ranked copy stands for both. Then the caps, per wedding and per gallery.
+    const weddingCap = args.per_wedding ?? (named ? undefined : 3);
+    const seenFrames = new Set<string>();
+    const perWedding = new Map<string, number>();
+    const perGallery = new Map<string, number>();
+    const ranked = sorted.filter((row) => {
+      const wedding = row.gallery.eventId ?? row.gallery.id;
+      const frame = `${wedding}:${frameKey(row.photo.fileName)}`;
+      if (seenFrames.has(frame)) return false;
+      seenFrames.add(frame);
+      const inWedding = perWedding.get(wedding) ?? 0;
+      const inGallery = perGallery.get(row.gallery.id) ?? 0;
+      if (weddingCap !== undefined && inWedding >= weddingCap) return false;
+      if (args.per_gallery !== undefined && inGallery >= args.per_gallery) return false;
+      perWedding.set(wedding, inWedding + 1);
+      perGallery.set(row.gallery.id, inGallery + 1);
+      return true;
+    });
 
     // Guests who opened any of a gallery's photos, and its photo count — what a percentile stands on.
     const openersIn = new Map<string, Set<string>>();
@@ -396,9 +416,11 @@ export const photosTop = defineTool({
         title: gallery.title,
         photos: scoresIn.get(gallery.id)?.length ?? 0,
         guestsWhoOpenedPhotos: openersIn.get(gallery.id)?.size ?? 0,
+        photosInResult: perGallery.get(gallery.id) ?? 0,
       })),
       rankBy,
-      perGallery: cap ?? null,
+      perWedding: weddingCap ?? null,
+      perGallery: args.per_gallery ?? null,
       minViewers,
       weights,
       note: "score se dá srovnávat jen v jedné galerii; mezi galeriemi percentile. prints = hostů, kteří ji vybrali do tisku; printPieces = kusů.",
