@@ -233,9 +233,15 @@ guests did with them (`src/lib/photo-interest.ts`):
   galleries, with at most `per_gallery` (default 3) from each.
 - **`lift`** — openers against the ±10 photos around it in the gallery's order: guests browse from
   the first photo, so raw openers favour a gallery's start.
-- `viewers` (guests who opened it) and `opens` (times) apart; `faces`, `xmpRating`, chapter.
+- `viewers` (guests who opened it) and `opens` (times) apart; `prints` (guests who picked it for
+  print) and `printPieces`; `faces`, `xmpRating`, chapter; `why` — one Czech line saying what put
+  it there; `lowData` when fewer than 3 guests opened it.
+- **Too little data is noise** (second agent test, 2026-12-13): `lift` is smoothed by 3 guests on
+  both sides (one opener in a quiet gallery is 1.33, not 2), and across galleries photos fewer
+  than 3 guests opened are left out (`min_viewers`, default 3 without `gallery_id`). The answer
+  lists the galleries in scope with their photo count and guests who opened photos.
 
-Filters: `weddings_only` (galleries in a wedding — no portfolio "Web:" galleries),
+Filters: `weddings_only` (galleries in a wedding, no portfolio galleries with a `webSlug`),
 `exclude_gallery_ids`, `kind` (`people`, `details` — the admin's Detaily filter), `max_faces`
 (2 = the couple without a crowd; group photos are opened by guests looking for themselves),
 `min_rating`, `shape`, `chapter` (part of the title, diacritics ignored; galleries without chapters

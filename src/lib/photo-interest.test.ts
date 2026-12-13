@@ -48,7 +48,9 @@ describe("liftsInOrder", () => {
     const lifts = liftsInOrder([40, 35, 30, 25, 60, 15, 10, 5]);
     expect(lifts[4]).toBeGreaterThan(2);
     expect(lifts[0]).toBeLessThan(lifts[4]!);
-    expect(liftsInOrder([3])).toEqual([4]);
+    // One guest in an empty neighbourhood is not "twice the neighbours".
+    expect(liftsInOrder([1, 0, 0])[0]).toBeCloseTo(1.33, 2);
+    expect(liftsInOrder([3])).toEqual([2]);
   });
 });
 

@@ -75,10 +75,21 @@ export function percentileIn(scores: readonly number[], score: number): number {
 export const NEIGHBOURS = 10;
 
 /**
- * Openers against the photos around it in the gallery's order (±`NEIGHBOURS`),
- * smoothed by one: 1 = as many as its neighbours, 2 = twice as many. Guests
+ * Guests assumed on both sides before any are counted, so one guest opening a
+ * photo in a quiet gallery is not "twice its neighbours": 1 opener against 0
+ * gives 1.33, not 2. ponytail: fixed prior, the same for every gallery size.
+ */
+export const LIFT_PRIOR = 3;
+
+/** Fewer guests than this opened the photo: its percentile and lift are noise. */
+export const LOW_DATA_VIEWERS = 3;
+
+/**
+ * Openers against the photos around it in the gallery's order (±`NEIGHBOURS`):
+ * 1 = as many as its neighbours, 2 = twice as many. Guests
  * browse from the first photo, so raw openers favour the start of a gallery;
- * standing out from its neighbours is what makes a photo wanted.
+ * standing out from its neighbours is what makes a photo wanted. Smoothed by
+ * `LIFT_PRIOR` guests on both sides.
  */
 export function liftsInOrder(viewersInOrder: readonly number[]): number[] {
   return viewersInOrder.map((viewers, index) => {
@@ -88,7 +99,7 @@ export function liftsInOrder(viewersInOrder: readonly number[]): number[] {
     for (let i = from; i < to; i++) if (i !== index) sum += viewersInOrder[i]!;
     const others = to - from - 1;
     const baseline = others > 0 ? sum / others : 0;
-    return Math.round(((viewers + 1) / (baseline + 1)) * 100) / 100;
+    return Math.round(((viewers + LIFT_PRIOR) / (baseline + LIFT_PRIOR)) * 100) / 100;
   });
 }
 

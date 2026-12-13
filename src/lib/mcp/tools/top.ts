@@ -15,6 +15,7 @@ import {
   INTEREST_WEIGHTS,
   interestScore,
   liftsInOrder,
+  LOW_DATA_VIEWERS,
   percentileIn,
   type PhotoInterest,
 } from "@/lib/photo-interest";
@@ -39,6 +40,23 @@ function shapeOf(width: number | null, height: number | null) {
 }
 
 const weight = z.number().min(0).max(100);
+
+/** One Czech line saying what put the photo where it is ("p99 v galerii · 2× víc než okolí · 3 srdíčka"). */
+function whyOf(
+  row: { percentile: number; lift: number; photo: { xmpRating: number | null } },
+  counts: PhotoInterest,
+): string {
+  const parts = [`p${row.percentile} v galerii`];
+  if (row.lift >= 1.15)
+    parts.push(`${row.lift.toLocaleString("cs-CZ")}× víc hostů než fotky kolem`);
+  parts.push(`${counts.viewers} hostů otevřelo`);
+  if (counts.favorites) parts.push(`${counts.favorites}× srdíčko`);
+  if (counts.reactions) parts.push(`${counts.reactions}× reakce`);
+  if (counts.downloads) parts.push(`${counts.downloads}× staženo`);
+  if (counts.prints) parts.push(`${counts.prints}× do tisku`);
+  if (row.photo.xmpRating) parts.push(`${row.photo.xmpRating}★`);
+  return parts.join(" · ");
+}
 const idList = z.array(z.string().min(1).max(64)).max(200);
 
 export const photosTop = defineTool({
@@ -52,7 +70,9 @@ export const photosTop = defineTool({
     weddings_only: z
       .boolean()
       .default(false)
-      .describe("Jen galerie připojené ke svatbě (bez portfolia „Web:“ a samostatných galerií)."),
+      .describe(
+        "Jen klientské galerie svateb: bez portfolia na web („Web:“) a samostatných galerií.",
+      ),
     exclude_gallery_ids: idList
       .optional()
       .describe("Tyto galerie vynechat (např. duplicitní sety)."),
@@ -70,6 +90,15 @@ export const photosTop = defineTool({
       .optional()
       .describe(
         "Nejvýš tolik obličejů — 2 = pár bez davu; vyřadí skupinovky, které si hosté otevírají, aby se našli.",
+      ),
+    min_viewers: z
+      .number()
+      .int()
+      .min(0)
+      .max(1000)
+      .optional()
+      .describe(
+        `Jen fotky, které otevřelo aspoň tolik hostů (výchozí ${LOW_DATA_VIEWERS} bez gallery_id, jinak 0) — pod tím jsou percentil a lift šum.`,
       ),
     min_rating: z
       .number()
@@ -130,6 +159,8 @@ export const photosTop = defineTool({
         trashedAt: null,
         ...(args.gallery_id ? { id: args.gallery_id } : {}),
         ...(args.wedding_id ? { eventId: args.wedding_id } : {}),
+        // Portfolio galleries for the website (docs/WEB-GALLERIES.md) are not a wedding's delivery.
+        ...(args.weddings_only ? { webSlug: null } : {}),
         ...(args.weddings_only && !args.wedding_id ? { eventId: { not: null } } : {}),
         ...(args.exclude_gallery_ids?.length
           ? { NOT: { id: { in: args.exclude_gallery_ids } } }
@@ -179,7 +210,7 @@ export const photosTop = defineTool({
         }),
         prisma.printSelection.findMany({
           where: { photo: inScope },
-          select: { photoId: true, viewerId: true },
+          select: { photoId: true, viewerId: true, quantity: true },
         }),
       ]);
 
@@ -211,6 +242,8 @@ export const photosTop = defineTool({
     };
     const hearts = picksOf(favorites);
     const printed = picksOf(prints);
+    const pieces = new Map<string, number>();
+    for (const row of prints) add(pieces, row.photoId, row.quantity);
 
     const interestOf = (id: string): PhotoInterest => ({
       viewers: viewers.get(id) ?? 0,
@@ -292,6 +325,7 @@ export const photosTop = defineTool({
     );
     const wanted = args.chapter ? fold(args.chapter) : null;
 
+    const minViewers = args.min_viewers ?? (args.gallery_id ? 0 : LOW_DATA_VIEWERS);
     const rows = photos.flatMap((photo) => {
       const gallery = galleryById.get(photo.galleryId);
       if (!gallery) return [];
@@ -314,6 +348,7 @@ export const photosTop = defineTool({
         positionOf(gallery.photoOrder, photo),
       );
       if (wanted && !(chapter && fold(chapter.title).includes(wanted))) return [];
+      if ((viewers.get(photo.id) ?? 0) < minViewers) return [];
       const score = interestScore(interestOf(photo.id), weights);
       return [
         {
@@ -344,15 +379,29 @@ export const photosTop = defineTool({
         })
       : sorted;
 
+    // Guests who opened any of a gallery's photos, and its photo count — what a percentile stands on.
+    const openersIn = new Map<string, Set<string>>();
+    for (const pair of viewerPairs) {
+      const galleryId = pair.photoId ? galleryOf.get(pair.photoId) : undefined;
+      if (!galleryId || !pair.viewerId) continue;
+      const set = openersIn.get(galleryId) ?? new Set<string>();
+      set.add(pair.viewerId);
+      openersIn.set(galleryId, set);
+    }
+
     return jsonResult({
-      scope: args.gallery_id
-        ? "gallery"
-        : args.wedding_id
-          ? "wedding"
-          : `galleries (${galleries.length})`,
+      scope: args.gallery_id ? "gallery" : args.wedding_id ? "wedding" : "galleries",
+      galleries: galleries.map((gallery) => ({
+        id: gallery.id,
+        title: gallery.title,
+        photos: scoresIn.get(gallery.id)?.length ?? 0,
+        guestsWhoOpenedPhotos: openersIn.get(gallery.id)?.size ?? 0,
+      })),
       rankBy,
       perGallery: cap ?? null,
+      minViewers,
       weights,
+      note: "score se dá srovnávat jen v jedné galerii; mezi galeriemi percentile. prints = hostů, kteří ji vybrali do tisku; printPieces = kusů.",
       total: ranked.length,
       offset: args.offset,
       photos: ranked.slice(args.offset, args.offset + args.limit).map((row) => ({
@@ -375,6 +424,15 @@ export const photosTop = defineTool({
         reactions: reactionsOf.get(row.photo.id) ?? 0,
         downloads: downloaders.get(row.photo.id) ?? 0,
         prints: printed.raw.get(row.photo.id) ?? 0,
+        printPieces: pieces.get(row.photo.id) ?? 0,
+        lowData: (viewers.get(row.photo.id) ?? 0) < LOW_DATA_VIEWERS,
+        why: whyOf(row, {
+          viewers: viewers.get(row.photo.id) ?? 0,
+          favorites: hearts.raw.get(row.photo.id) ?? 0,
+          reactions: reactionsOf.get(row.photo.id) ?? 0,
+          downloads: downloaders.get(row.photo.id) ?? 0,
+          prints: printed.raw.get(row.photo.id) ?? 0,
+        }),
         ...mediaUrls(row.photo),
       })),
     });
