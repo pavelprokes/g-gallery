@@ -240,6 +240,11 @@ guests did with them (`src/lib/photo-interest.ts`):
   both sides (one opener in a quiet gallery is 1.33, not 2), and across galleries photos fewer
   than 3 guests opened are left out (`min_viewers`, default 3 without `gallery_id`). The answer
   lists the galleries in scope with their photo count and guests who opened photos.
+- **One frame once per wedding** (third agent test): a wedding's "1. set" renumbers the full
+  gallery's frames (`svatba_0017_PPR51686.jpg` = `svatba_0402_PPR51686.jpg`), so the better
+  ranked copy stands for both (`frameKey`), and across galleries the cap is per wedding
+  (`per_wedding`, default 3; `per_gallery` on top if asked). `kind: "details"` means no face at
+  all unless `max_faces` is given. `why` agrees in Czech ("1 host otevřel").
 
 Filters: `weddings_only` (galleries in a wedding, no portfolio galleries with a `webSlug`),
 `exclude_gallery_ids`, `kind` (`people`, `details` — the admin's Detaily filter), `max_faces`

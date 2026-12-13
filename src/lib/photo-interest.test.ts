@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { chapterAt, choosiness, interestScore, liftsInOrder, percentileIn } from "./photo-interest";
+import {
+  chapterAt,
+  choosiness,
+  interestScore,
+  liftsInOrder,
+  percentileIn,
+  frameKey,
+  guestsOpened,
+} from "./photo-interest";
 
 const none = { viewers: 0, favorites: 0, reactions: 0, downloads: 0, prints: 0 };
 
@@ -51,6 +59,23 @@ describe("liftsInOrder", () => {
     // One guest in an empty neighbourhood is not "twice the neighbours".
     expect(liftsInOrder([1, 0, 0])[0]).toBeCloseTo(1.33, 2);
     expect(liftsInOrder([3])).toEqual([2]);
+  });
+});
+
+describe("frameKey", () => {
+  it("is the same frame in a renumbered set", () => {
+    expect(frameKey("svatba_0017_PPR51686.jpg")).toBe(frameKey("svatba_0402_PPR51686.jpg"));
+    expect(frameKey("svatba_0168__U0A1514.jpg")).toBe("u0a1514.jpg");
+    expect(frameKey("IMG_1234.JPG")).toBe("img_1234.jpg");
+  });
+});
+
+describe("guestsOpened", () => {
+  it("agrees in Czech", () => {
+    expect(guestsOpened(1)).toBe("1 host otevřel");
+    expect(guestsOpened(3)).toBe("3 hosté otevřeli");
+    expect(guestsOpened(0)).toBe("0 hostů otevřelo");
+    expect(guestsOpened(12)).toBe("12 hostů otevřelo");
   });
 });
 

@@ -118,3 +118,21 @@ export function chapterAt<T extends { start: TimelinePosition }>(
   }
   return found;
 }
+
+/**
+ * The camera's own frame, without the export's running number: a wedding's
+ * "1. set" renumbers the same frames (`svatba_0017_PPR51686.jpg` there is
+ * `svatba_0402_PPR51686.jpg` in the full gallery). Lower-cased; a name that
+ * doesn't follow the export pattern is its own key.
+ */
+export function frameKey(fileName: string): string {
+  const base = fileName.slice(fileName.lastIndexOf("/") + 1).toLowerCase();
+  return base.replace(/^[^_]*_\d{3,5}_+/, "") || base;
+}
+
+/** "1 host otevřel", "3 hosté otevřeli", "12 hostů otevřelo". */
+export function guestsOpened(count: number): string {
+  if (count === 1) return "1 host otevřel";
+  if (count >= 2 && count <= 4) return `${count} hosté otevřeli`;
+  return `${count} hostů otevřelo`;
+}
